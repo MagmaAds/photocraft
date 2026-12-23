@@ -1745,6 +1745,9 @@ fn presets_update(s: &mut Session, p: &Value) -> Result<Value> {
         None => (*s.tools.brush).clone(),
     };
     validate_brush(&brush, cmd)?;
+    if !explicit_name && p.get("occurrence").is_some_and(|v| !v.is_null()) {
+        return Err(bad(cmd, "`occurrence` needs `name`: without a name the current preset is updated"));
+    }
     let previous_entry = s.tools.remembered_preset_entry();
     let pr = std::sync::Arc::make_mut(&mut *s.tools.presets)
         .iter_mut()
@@ -2610,7 +2613,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "brush.presets.update",
             "Update Brush Preset",
-            r##"{"name":string?=the preset the current brush was picked from,"occurrence":n?=0 (which of the presets named `name`, 0 the first),"brush":{…BrushSettings}?=current brush,"toolSettings":bool?=the preset's own (true: picking it restores the mode, opacity, flow and pressure buttons; the result says which applies)}"##,
+            r##"{"name":string?=the preset the current brush was picked from,"occurrence":n?=0 (only with `name`: which of the presets of that name, 0 the first),"brush":{…BrushSettings}?=current brush,"toolSettings":bool?=the preset's own (true: picking it restores the mode, opacity, flow and pressure buttons; the result says which applies)}"##,
             always,
             presets_update,
             true
