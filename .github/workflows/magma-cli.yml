@@ -1,0 +1,147 @@
+name: Magma CLI
+
+# Builds photocraft-cli only. A push to `magma` builds it; a `v*-magma.*` tag publishes the
+# binaries already built from the same commit, or builds them first if there are none.
+on:
+  push:
+    branches: [magma]
+    paths-ignore: ["**.md"]
+    tags: ["v*-magma.*"]
+
+permissions:
+  contents: read
+
+env:
+  # The craft-fonts commit of the official release (`craft-fonts-ref` in upstream's release.yml).
+  CRAFT_FONTS_REF: cc9269cd8d8258785dac603fba3122e5d2556795
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run-id: ${{ steps.find.outputs.run-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the tag and find a finished build of this commit
+        id: find
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          . packaging/env.sh
+          if [[ "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match the workspace version $VERSION"
+            exit 1
+          fi
+          run_id=$(gh run list --workflow magma-cli.yml --branch magma --event push \
+            --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          echo "run-id=$run_id" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    if: needs.resolve.outputs.run-id == ''
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ubuntu 22.04 has glibc 2.35, like the official builds.
+          - { platform: linux-x86_64, runner: ubuntu-22.04 }
+          - { platform: macos-aarch64, runner: macos-15 }
+    env:
+      CARGO_INCREMENTAL: 0
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+      CRAFT_FONTS_REQUIRED: "1"
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: storytold/craft-fonts
+          ref: ${{ env.CRAFT_FONTS_REF }}
+          path: craft-fonts
+          persist-credentials: false
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev \
+            libasound2-dev libdbus-1-dev pkg-config
+      - name: Build and package
+        run: |
+          set -euo pipefail
+          . packaging/env.sh
+          # Installs the toolchain rust-toolchain.toml names, if the runner lacks it.
+          rustup show active-toolchain || rustup toolchain install
+          cargo build --release --locked -p photocraft-cli --features heif
+
+          name="photocraft-cli-$VERSION-$PLATFORM"
+          stage="$RUNNER_TEMP/$name"
+          mkdir -p "$stage"
+          cp "$CARGO_TARGET_DIR/release/photocraft-cli" "$stage/"
+          copy_docs "$stage"
+          for f in LICENSE-APACHE LICENSE-MIT NOTICE ATTRIBUTION.md; do test -s "$stage/$f"; done
+          compgen -G "$stage/OFL-*.txt" > /dev/null
+
+          version=$("$stage/photocraft-cli" --version)
+          echo "$version"
+          [[ "$version" == "photocraft-cli $VERSION "* ]] || exit 1 # macOS bash 3.2 ignores a failed [[ under set -e
+
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            codesign --verify --strict "$stage/photocraft-cli"
+            ditto -c -k --keepParent "$stage" "$DIST/$name.zip"
+          else
+            tar -C "$RUNNER_TEMP" -czf "$DIST/$name.tar.gz" "$name"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-${{ matrix.platform }}
+          path: dist/release/*
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: [resolve, build]
+    if: >-
+      !cancelled() && github.ref_type == 'tag' && needs.resolve.result == 'success'
+      && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli-*
+          path: release
+          merge-multiple: true
+          run-id: ${{ needs.resolve.outputs.run-id || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd release
+          version="${GITHUB_REF_NAME#v}"
+          files=("photocraft-cli-$version-macos-aarch64.zip" "photocraft-cli-$version-linux-x86_64.tar.gz")
+          sha256sum "${files[@]}" | tee SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "photocraft-cli $version" \
+            --notes "Unofficial build of photocraft-cli. See MAGMA.md for the changes against PhotoCraft." \
+            "${files[@]}" SHA256SUMS.txt
