@@ -20,6 +20,13 @@ pub(super) fn can_fade(s: &Session) -> std::result::Result<(), String> {
     if f.doc != st.doc.id || !available || before_state(st, f).is_none() {
         return Err("Fade is only available right after a filter, adjustment or painting step".into());
     }
+    // A filter on a Smart Object became a Smart Filter: its own opacity and blend mode do what Fade would, so Fade is
+    // not offered there (#28764).
+    if let FadeTarget::Pixels(layer) = f.target
+        && st.doc.layer(layer).is_some_and(|l| matches!(l.content, photocraft_doc::LayerContent::Smart(_)))
+    {
+        return Err("Fade is not available after a Smart Filter: use the filter's Blending Options in the Layers panel".into());
+    }
     if surface_of(&st.doc, f.target).is_none() {
         return Err(match f.target {
             FadeTarget::Pixels(_) | FadeTarget::Mask(_) => "the faded layer no longer exists".into(),
@@ -31,7 +38,9 @@ pub(super) fn can_fade(s: &Session) -> std::result::Result<(), String> {
 
 /// The state before the faded step, which Fade blends back towards, while the history holds it.
 pub(super) fn before_state(st: &crate::DocState, f: &FadeSource) -> Option<std::sync::Arc<Document>> {
-    let i = st.history.row_of(f.before?)?;
+    // No past row was left to name the state before the step (History States = 1): the document kept from its record.
+    let Some(before) = f.before else { return f.before_doc.clone() };
+    let i = st.history.row_of(before)?;
     if i < st.history.past_len() { st.history.state(i) } else { None }
 }
 

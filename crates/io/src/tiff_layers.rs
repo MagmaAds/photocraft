@@ -32,6 +32,14 @@ pub fn would_write_layers(doc: &Document) -> bool {
     !(single_layer(doc).is_some() && doc.layers.first().is_some_and(|l| l.locks.transparency))
 }
 
+/// `true` when a TIFF of `doc` keeps all of its layers: it has none, or nothing beyond a
+/// Background ([`would_write_layers`]), or its colour mode is one a layered TIFF holds. A Lab or
+/// Multichannel document with layers is saved as a flat TIFF (see `export_layered`), so the TIFF
+/// can't be that document's own file.
+pub fn keeps_layers(doc: &Document) -> bool {
+    doc.layers.is_empty() || !would_write_layers(doc) || layered_mode(doc)
+}
+
 /// Save a Copy with Alpha Channels off (#19865): takes the alpha channels out of `doc` before
 /// it is written to `path`, so the PSD/PSB or layered TIFF writers leave them out. The Quick
 /// Mask counts as an alpha channel, so the copy opens out of Quick Mask with only its colour
@@ -417,6 +425,7 @@ pub(crate) fn export_layered(doc: &Document, opts: &ExportOptions, ctl: &photocr
     let (mut file, w) = crate::with_span(ctl, 0.0, TIFF_MODEL_DONE, |ctl| crate::psd_export::document_to_psd_interruptible(doc, &psd_opts, ctl))?;
     // A cancelled conversion stops early with an incomplete model: never encode it.
     ctl.check().map_err(|_| IoError::Cancelled)?;
+    let model_warnings_from = warnings.len();
     warnings.extend(w);
     let order = if codecs::tiff_writes_little_endian() { ByteOrder::Little } else { ByteOrder::Big };
     let mut has_alpha = file.layer_info.as_ref().is_some_and(|l| l.merged_alpha);
@@ -427,6 +436,8 @@ pub(crate) fn export_layered(doc: &Document, opts: &ExportOptions, ctl: &photocr
             let psb_opts = PsdExportOptions { force_psb: true, ..psd_opts };
             let (psb, w) = crate::with_span(ctl, 0.0, TIFF_MODEL_DONE, |ctl| crate::psd_export::document_to_psd_interruptible(doc, &psb_opts, ctl))?;
             ctl.check().map_err(|_| IoError::Cancelled)?;
+            // The PSB model makes every warning of the PSD model again: keep one set.
+            warnings.truncate(model_warnings_from);
             warnings.extend(w);
             warnings.push("layer data exceeds 4 GB; written with PSB-sized lengths, which some readers do not open".into());
             file = psb;

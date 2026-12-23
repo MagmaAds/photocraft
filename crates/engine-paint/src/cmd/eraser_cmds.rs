@@ -94,6 +94,27 @@ fn pixels_locked(doc: &Document, l: &Layer) -> Option<EngineError> {
     (locks.pixels || locks.all).then(|| EngineError::Other(format!("Could not complete your request because the layer \"{}\" is locked", l.name)))
 }
 
+/// A generative layer's pixels are one of its variations: erased, they would no longer be, so
+/// both erasers refuse it as painting does until it is rasterized (#28184).
+fn generative_refused(l: &Layer) -> Option<EngineError> {
+    l.generative.as_ref().map(|_| EngineError::Other(photocraft_engine_core::generative_cmds::PAINT_REFUSAL.into()))
+}
+
+/// The refusal of a locked or generative target layer, a lock first. Admission asks it before a
+/// floating selection drops; the commands ask it again before editing.
+fn layer_refusal(doc: &Document, l: &Layer) -> Option<EngineError> {
+    pixels_locked(doc, l).or_else(|| generative_refused(l))
+}
+
+/// The lock or generative refusal of the layer the eraser `p` targets, for admission, so a refused
+/// eraser leaves a floating selection in place. `None` when there is no such layer or it may be erased.
+pub fn target_layer_refusal(s: &Session, p: &Value) -> Option<EngineError> {
+    let d = s.active()?;
+    let l = d.doc.layer(crate::commands::layer_param(s, p).ok()?)?;
+    // A layer that is no pixel layer gets the commands' own refusal, which comes first there.
+    matches!(l.content, LayerContent::Raster(_)).then(|| layer_refusal(&d.doc, l)).flatten()
+}
+
 fn damage(s: &mut Session, dmg: Rect, erased: bool) -> Value {
     if !dmg.is_empty() {
         s.hint_damage(dmg);
@@ -143,7 +164,7 @@ fn magic_eraser(s: &mut Session, p: &Value) -> Result<Value> {
     let id = active_pixel_layer(s, p, CMD)?;
     {
         let d = s.active().ok_or(EngineError::NoDocument)?;
-        if let Some(e) = d.doc.layer(id).and_then(|l| pixels_locked(&d.doc, l)) {
+        if let Some(e) = d.doc.layer(id).and_then(|l| layer_refusal(&d.doc, l)) {
             return Err(e);
         }
         // Clicking off the canvas erases nothing (and records no history step).
@@ -167,11 +188,11 @@ fn magic_eraser(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let (mode, depth) = s.active().map(|d| (d.doc.mode, d.doc.depth)).ok_or(EngineError::NoDocument)?;
     let cmyk8 = !sample_all && mode == ColorMode::Cmyk && depth == SampleType::U8;
-    // The reference's halved-pair rule is measured for 8- and 16-bit RGB, both compared as 8-bit levels (#18064); its
-    // Spread distance for 8-bit CMYK (#18066) and 32-bit RGB (#18065).
-    let distance = if mode == ColorMode::Rgb && matches!(depth, SampleType::U8 | SampleType::U16) {
+    // 8-bit CMYK compares naive RGB ink triples with the halved-pairs rule (#18066, #19760). The halved-pair rule is
+    // also measured for 8- and 16-bit RGB, both compared as 8-bit levels (#18064); 32-bit RGB keeps Spread (#18065).
+    let distance = if cmyk8 || (mode == ColorMode::Rgb && matches!(depth, SampleType::U8 | SampleType::U16)) {
         sel::ColorDistance::HalvedPairs
-    } else if (mode == ColorMode::Rgb && depth == SampleType::F32) || cmyk8 {
+    } else if mode == ColorMode::Rgb && depth == SampleType::F32 {
         sel::ColorDistance::Spread
     } else {
         sel::ColorDistance::LargestChannel
@@ -380,7 +401,7 @@ fn background_eraser_setup(s: &Session, p: &Value) -> Result<(Stroke, BgEraseSet
     let l = d.doc.layer(id).ok_or(EngineError::NoLayer(id))?;
     // Lock transparent pixels is no refusal: the reference application erases to transparency
     // anyway and leaves the lock on.
-    if let Some(e) = pixels_locked(&d.doc, l) {
+    if let Some(e) = layer_refusal(&d.doc, l) {
         return Err(e);
     }
     let colors = crate::color_channels::target(s, p)?;

@@ -42,7 +42,7 @@ pub mod selection_brush_preview;
 pub mod selection_task_bar;
 pub mod shape_controls;
 pub(super) mod shape_gradient_ui;
-pub(super) mod shape_options;
+pub(crate) mod shape_options;
 pub(super) mod shape_paint_ui;
 pub mod shape_stroke_ui;
 pub mod shape_task_bar;
@@ -103,6 +103,8 @@ mod freeform_shift_tests;
 #[cfg(test)]
 mod gradient_enter_picker_tests;
 #[cfg(test)]
+mod gradient_enter_second_press_tests;
+#[cfg(test)]
 mod gradient_options_bar_mode_tests;
 #[cfg(test)]
 mod gradient_picker_gear_menu_tests;
@@ -152,3 +154,5 @@ mod object_selection_not_found_tests;
 mod options_bar_field_labels_tests;
 #[cfg(test)]
 mod remove_overlay_options_tests;
+#[cfg(test)]
+mod retouch_angle_scrub_icon_tests;

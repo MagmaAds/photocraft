@@ -173,13 +173,9 @@ pub fn open_print(app: &mut PhotocraftApp) -> DialogId {
     write_settings(&mut fields, &state.settings);
     let document_profile = app.session.active().map(|state| {
         let doc = &state.doc;
-        if doc.icc_profile.is_none() && doc.mode == photocraft_doc::ColorMode::Lab {
-            Label::from(tl!("Lab Color"))
-        } else {
-            // A tagged document by its profile's name; an untagged one as "Untagged RGB", as the
-            // status bar names it.
-            Label::from(crate::panels::chrome_ui::profile_name(doc))
-        }
+        // A tagged document by its profile's name; an untagged one as "Untagged RGB" (Lab: "Lab Color"), as the
+        // status bar names it.
+        Label::from(crate::panels::chrome_ui::profile_name(doc))
     });
     let sections = sections(&fields, document_profile, cmyk);
     // Properties… opens the printer driver's own settings where craft-print can show them (Windows, #21486).
@@ -305,6 +301,8 @@ fn sections(fields: &DialogFields, document_profile: Option<Label>, cmyk: bool) 
         ("display-p3".into(), tl!("Display P3").into()),
         ("gray-gamma-2.2".into(), tl!("Gray Gamma 2.2").into()),
     ];
+    // A separator line before the first installed or remembered profile, after the built-ins (#9851).
+    let built_in = profiles.len();
     profiles.extend(
         photocraft_engine::installed_profiles::installed()
             .into_iter()
@@ -418,6 +416,7 @@ fn sections(fields: &DialogFields, document_profile: Option<Label>, cmyk: bool) 
                 .disabled_options((!cmyk).then_some(separations)),
                 managed(
                     Param::new("printerProfile", tl!("Printer Profile"), ParamKind::choice(profiles, Some("coated-cmyk".into())))
+                        .separated_at(built_in)
                         .enabled_when("colorHandling", photocraft_manages),
                 ),
                 managed(
@@ -469,8 +468,8 @@ fn sections(fields: &DialogFields, document_profile: Option<Label>, cmyk: bool) 
 }
 
 #[cfg(test)]
-#[path = "../../../tests/it/print_color_section_layout.rs"]
-mod print_color_section_layout;
+#[path = "print_color_section_layout_tests.rs"]
+mod print_color_section_layout_tests;
 
 /// The system's printers, as the engine lists them without waiting: the driver list where the
 /// driver API answers (Windows), else the spooler's.
