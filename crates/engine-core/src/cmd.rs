@@ -82,6 +82,8 @@ pub mod generative_cmds;
 pub mod gradient_fill_cmds;
 #[cfg(test)]
 mod gradient_fill_convert_empty_tests;
+#[cfg(test)]
+mod gradient_fill_default_name_tests;
 pub mod group_view_cmds;
 #[cfg(test)]
 mod history_brush_default_source_tests;
@@ -94,8 +96,12 @@ pub mod history_select_cmds;
 pub mod history_source_cmds;
 #[cfg(test)]
 mod hue_saturation_enabled_tests;
+#[cfg(test)]
+mod hue_saturation_layer_enabled_tests;
 pub mod image_cmds;
 pub mod layer_copy_cmds;
+#[cfg(test)]
+mod layer_duplicate_artboard_canvas_tests;
 #[cfg(test)]
 mod layer_duplicate_artboard_tests;
 #[cfg(test)]
@@ -146,6 +152,8 @@ pub mod plugin_cmds;
 pub mod preset_import_cmds;
 pub mod print_cmds;
 #[cfg(test)]
+mod remove_background_locked_layer_tests;
+#[cfg(test)]
 mod remove_background_mask_target_tests;
 pub mod render_cmds;
 #[cfg(test)]
@@ -189,6 +197,7 @@ mod transform_preset_refusal_tests;
 pub mod type_cmds;
 #[cfg(test)]
 mod type_create_special_modes_refused_tests;
+pub mod type_dynamic_cmds;
 pub mod type_edit_steps;
 pub mod type_extra_cmds;
 #[cfg(test)]
@@ -217,6 +226,7 @@ pub use enabled::GROUP_LOCKED;
 pub use enabled::always;
 pub(crate) use enabled::check_all_unlocked;
 pub use enabled::check_pixels_unlocked;
+pub(crate) use enabled::fill_several_layers_refusal;
 pub use enabled::has_pixel_or_channel;
 pub use enabled::is_mask_target;
 pub use enabled::paint_surface;
