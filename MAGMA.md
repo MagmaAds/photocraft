@@ -6,9 +6,11 @@ The default branch is `magma`: a PhotoCraft release tag plus the commits below.
 ## What we changed
 
 - **Saves blobs over 1 GiB.** PhotoCraft 0.24.6 refuses to save a document with a blob over 1 GiB. All
-  embedded smart objects of a PSB are one blob, so large PSBs fail. A save now applies the limits a load
-  does: 4 GiB a blob, 16 GiB in all. Half of the fix is in `crates/format` here, half in the `magma`
-  branch of [MagmaAds/craft-libs](https://github.com/MagmaAds/craft-libs).
+  embedded smart objects of a PSB are one blob, so large PSBs fail. A save now refuses only a blob a load
+  would refuse: over 4 GiB on 64-bit. As upstream, a save does not check the total, and a load stops at
+  16 GiB of blobs and tiles, or earlier when memory and scratch space are short. Half of the fix is in
+  `crates/format` here, half in the `magma` branch of
+  [MagmaAds/craft-libs](https://github.com/MagmaAds/craft-libs).
 - **craft-libs comes from our fork**, all its crates at one `rev`.
 - **The version** ends in `-magma.N`.
 - **Workflows.** Upstream's are removed. `.github/workflows/magma-cli.yml` builds only the CLI, for Linux
@@ -17,7 +19,8 @@ The default branch is `magma`: a PhotoCraft release tag plus the commits below.
 ## Release
 
 1. Push to `magma`. The workflow builds both archives and keeps them for 30 days.
-2. Test them, then tag that commit `v<version>`, for example `v0.24.6-magma.1`, and push the tag.
+2. Wait until that run is green: a tag on a commit without a green build publishes untested archives.
+   Test the archives, then tag that commit `v<version>`, for example `v0.24.6-magma.1`, and push the tag.
    The workflow publishes those same archives and `SHA256SUMS.txt`.
 
 For another build of the same PhotoCraft version, raise `N` first.
