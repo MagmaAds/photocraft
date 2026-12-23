@@ -1217,15 +1217,17 @@ impl PcraftWriter {
         let mut next = HashMap::with_capacity(entries.len());
         let mut cached_bytes = 0usize;
         for (path, key, data) in entries {
-            z.add_stored_object(path, data.as_ref().clone(), 1 << 30).map_err(bundle_error)?;
+            z.stage_compressed_object(path, data.as_ref().clone()).map_err(bundle_error)?;
             if data.capacity() <= self.compressed_budget.saturating_sub(cached_bytes) {
                 cached_bytes += data.capacity();
                 next.insert(key.unwrap_or_else(|| path.clone()), data);
             }
         }
         scratch_ok(doc, generation)?;
+        // Checks each object's frame and hash, under the limits a load applies.
+        let bytes = z.finish().map_err(bundle_error)?;
         self.compressed = next;
-        Ok((z.finish().map_err(bundle_error)?, stats))
+        Ok((bytes, stats))
     }
 
     /// Save into a directory bundle: reuses only valid existing objects,

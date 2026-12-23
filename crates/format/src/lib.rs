@@ -159,7 +159,7 @@ pub const MAX_CANVAS_PIXELS: u64 = MAX_CANVAS_SIDE as u64 * MAX_CANVAS_SIDE as u
 
 /// Byte budgets of a load in the browser build. A wasm32 instance has at most 4 GiB of linear
 /// memory, which the editor, the file's own bytes and the loaded document's composites share, so
-/// the desktop defaults (1 GiB a blob, 16 GiB in all) would let a small, highly compressible
+/// the desktop defaults (4 GiB a blob, 16 GiB in all) would let a small, highly compressible
 /// bundle exhaust it before any budget is reached.
 #[cfg(target_arch = "wasm32")]
 pub const BROWSER_MAX_BLOB_BYTES: usize = 512 << 20;
