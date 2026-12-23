@@ -58,6 +58,10 @@ mod opening_zoom_ladder_tests;
 #[path = "hand_scroll_all_windows_tests.rs"]
 mod hand_scroll_all_windows_tests;
 
+#[cfg(test)]
+#[path = "eyedropper_drag_info_coordinates_tests.rs"]
+mod eyedropper_drag_info_coordinates_tests;
+
 /// Adds the time since `started` (ms), spent on `part` of this pass's picture, to `total`: what a Properties-panel drag
 /// step costs (`adjust_preview::live_drawn`).
 fn picture_cost(ctx: &egui::Context, total: &mut Option<f64>, part: &'static str, started: f64) {
@@ -512,7 +516,13 @@ pub(crate) fn show(app: &mut PhotocraftApp, ui: &mut egui::Ui, view: &mut View, 
                     let at = space.view.to_doc(pos);
                     [at.x, at.y]
                 });
-            let next = if primary { hovered } else { hovered.or(app.hover_doc) };
+            // An Eyedropper drag outside its view leaves the last point inside it on the Info panel (#27174). The
+            // release arrives in this pass's input before the tools run, so the button still held decides, not the
+            // gesture the host ends later in the pass.
+            let samples_outside = app.ui.tool == crate::state::Tool::Eyedropper
+                && ui.input(|i| i.pointer.any_down())
+                && app.canvas_tools.eyedropper.sampling_on(ui.ctx()) == Some(id);
+            let next = if primary && !samples_outside { hovered } else { hovered.or(app.hover_doc) };
             if app.hover_doc != next {
                 app.hover_doc = next;
                 // The Info panel may have already drawn earlier in this frame.
@@ -1037,8 +1047,10 @@ fn contextual_task_bar(app: &mut PhotocraftApp, ui: &mut egui::Ui, bar_area: Rec
         drawn |= crate::tools::type_tool::task_bar::show(app, ui, bar_area);
         drawn |= crate::tools::adjustment_brush::task_bar(app, ui, bar_area);
         // The bar after Remove Background takes the mask bar's place (#19674), which takes the image bar's (#16753).
-        let cutout = crate::tools::cutout_task_bar::show(app, ui, bar_area);
-        drawn |= cutout || crate::tools::mask_task_bar::show(app, ui, bar_area);
+        if crate::tools::cutout_task_bar::show(app, ui, bar_area) || crate::tools::mask_task_bar::show(app, ui, bar_area) {
+            // Load as selection makes the selection bar eligible inside show; it shares the id and waits a pass (#23457).
+            return;
+        }
     }
     drawn |= crate::frame_tool::task_bar::show(ui, app, bar_area);
     drawn |= crate::tools::selection_task_bar::show(app, ui, bar_area);

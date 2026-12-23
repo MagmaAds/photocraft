@@ -69,10 +69,13 @@ pub struct DocState {
     /// coalesced or recorded no state), for [`symmetry_cmds::edit_moved`].
     pub(crate) edit_from: Option<u64>,
     /// Select › Isolate Layers and the Layers panel filter's Selected type (#10882): the layers selected when it was
-    /// turned on, which that type lists (empty = off; view state).
+    /// turned on and those made since (#27799), which that type lists (empty = off; view state).
     pub isolated_layers: Vec<LayerId>,
     /// Painting symmetry preset or sampled path (tool state, not document pixels).
     pub symmetry: Option<symmetry_cmds::PaintingSymmetry>,
+    /// The layers that left [`Self::isolated_layers`] because the document no longer held them: an undo or redo that
+    /// brings one back lists it again. View state, not history.
+    pub(crate) isolated_removed: Vec<LayerId>,
     /// The symmetry Symmetry Off last turned off, which Last Used Symmetry brings back (#17379).
     /// Tool state, like `symmetry`.
     pub last_symmetry: Option<symmetry_cmds::PaintingSymmetry>,
@@ -221,7 +224,7 @@ impl DocState {
     /// Trim the history to its budget, counting the tiles only History panel snapshots hold
     /// against it too (#4530). Returns how many states were dropped.
     pub fn trim_history(&mut self) -> usize {
-        let snaps: Vec<&Document> = self.snapshots.iter().map(|s| &*s.doc).chain(self.type_steps.documents()).collect();
+        let snaps: Vec<&Document> = self.snapshots.iter().map(|s| &*s.doc).chain(self.type_steps.documents().map(|d| &**d)).collect();
         self.history.trim_with(&self.inputs.doc, &snaps)
     }
 
@@ -229,7 +232,7 @@ impl DocState {
     /// History panel snapshots and open type edit's steps hold; embedded smart object contents
     /// count too.
     pub fn memory_bytes(&self) -> usize {
-        let snaps: Vec<&Document> = self.snapshots.iter().map(|s| &*s.doc).chain(self.type_steps.documents()).collect();
+        let snaps: Vec<&Document> = self.snapshots.iter().map(|s| &*s.doc).chain(self.type_steps.documents().map(|d| &**d)).collect();
         self.history.pixel_bytes(&self.inputs.doc).saturating_add(self.history.extra_bytes(&self.inputs.doc, &snaps))
     }
 
@@ -273,6 +276,7 @@ impl DocState {
             state_symmetry: Vec::new(),
             edit_from: None,
             isolated_layers: Vec::new(),
+            isolated_removed: Vec::new(),
             symmetry,
             last_symmetry: None,
             symmetry_hidden: false,

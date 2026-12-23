@@ -74,7 +74,16 @@ pub fn specs() -> Vec<CommandSpec> {
             "Color Lookup…",
             r##"{"lut":"none|warm|cool|tealOrange|bleachBypass|fadedFilm|dayForNight|monoContrast|crossProcess"="none","file":text,"dataOrder":"rgb|bgr"="rgb","tableOrder":"rgb|bgr"="bgr","interpolation":"trilinear|tetrahedral"="tetrahedral","dither":bool=true,"data":text,"dataEncoding":"text|base64"="text","fileName":text,"lutFormat":"auto|cube|3dl|look"="auto"} (file: LUT path; data: file text or encoded bytes; lutFormat overrides format detection, auto detects it; dataOrder/tableOrder: how a 3D .cube's lines and nodes are ordered, ignored for other files)"##,
         ),
+        (
+            "clarityDehaze",
+            "Clarity and dehaze…",
+            r##"{"clarity":-100..100=0,"dehaze":-100..100=0} (clarity: midtone local contrast, negative softens; dehaze: removes haze, negative adds it; an adjustment layer only, no Image > Adjustments command)"##,
+        ),
     ];
+    /// Kinds that exist only as an adjustment layer: Clarity and Dehaze (#22746) reads the pixels
+    /// around each pixel, which the tile-by-tile destructive path does not give it, and Filter › Noise
+    /// adds grain to pixels.
+    const LAYER_ONLY: &[&str] = &["clarityDehaze", "grain"];
     /// Composed layer options (`path`, `opacity`, `name`, `mode`, `clipToPrevious`, `layerColor`) belong immediately
     /// after the adjustment's input object. Notes after that object (`(stops …)`) must not come first:
     /// the schema reader would treat the options as prose and reject `opacity` as unknown (#15255).
@@ -94,9 +103,6 @@ pub fn specs() -> Vec<CommandSpec> {
             _ => format!("{doc}{composed}"),
         }
     }
-
-    /// Kinds offered only as adjustment layers.
-    const LAYER_ONLY: &[&str] = &["grain"];
 
     for &(kind, label, params) in ADJ {
         let layer_id: &'static str = Box::leak(format!("layer.newAdjustmentLayer.{kind}").into_boxed_str());
@@ -163,6 +169,20 @@ pub fn specs() -> Vec<CommandSpec> {
                         _ => Ok(()),
                     }
                 },
+                // Hue/Saturation is refused in Grayscale, Bitmap, Indexed and Multichannel (#25661). 32-bit Grayscale
+                // keeps today's behaviour (not measured), as Image > Adjustments > Hue/Saturation does.
+                "hueSaturation" => |s| {
+                    has_doc(s)?;
+                    match doc_mode(s) {
+                        ColorMode::Grayscale if s.active().is_some_and(|d| d.doc.depth != photocraft_color::SampleType::F32) => {
+                            Err("not available in Grayscale mode".into())
+                        }
+                        ColorMode::Bitmap => Err("not available in Bitmap mode".into()),
+                        ColorMode::Indexed => Err("not available in Indexed Color mode".into()),
+                        ColorMode::Multichannel => Err("not available in Multichannel mode".into()),
+                        _ => Ok(()),
+                    }
+                },
                 "invert" => invert_layer_enabled,
                 "threshold" => threshold_layer_enabled,
                 // Exposure is greyed and refused in CMYK, Lab, Bitmap and Indexed Color (#25639).
@@ -218,7 +238,7 @@ pub fn specs() -> Vec<CommandSpec> {
             },
             journal: true,
         });
-        // Grain is a layer only: Image › Adjustments has no destructive Grain (Filter › Noise adds noise to pixels).
+        // Image › Adjustments has no destructive command for these.
         if LAYER_ONLY.contains(&kind) {
             continue;
         }
@@ -364,7 +384,7 @@ pub fn specs() -> Vec<CommandSpec> {
     }
     // RAW Develop as an adjustment layer (#1755): the RAW Develop Filter's settings, kept with the layer. It has no
     // Image › Adjustments twin; the destructive form is `filter.cameraRaw`.
-    const RAW_DEVELOP: &str = r##"{"temperature":-100..100=0,"tint":-100..100=0,"exposure":-5..5=0,"contrast":-100..100=0,"highlights":-100..100=0,"shadows":-100..100=0,"whites":-100..100=0,"blacks":-100..100=0,"texture":-100..100=0,"clarity":-100..100=0,"dehaze":-100..100=0,"vibrance":-100..100=0,"saturation":-100..100=0,"curveHighlights":-100..100=0,"curveLights":-100..100=0,"curveDarks":-100..100=0,"curveShadows":-100..100=0,"curveSplits":[25,50,75],"pointCurve":[[in,out]],"pointCurveRed":[[in,out]],"pointCurveGreen":[[in,out]],"pointCurveBlue":[[in,out]],"hslHue":[8],"hslSat":[8],"hslLum":[8],"gradeShadows":{"hue":deg,"sat":0..100,"lum":-100..100},"gradeMidtones":{},"gradeHighlights":{},"gradeGlobal":{},"gradeBlending":0..100=50,"gradeBalance":-100..100=0,"shadowTint":-100..100=0,"calibrationHue":[red,green,blue] -100..100,"calibrationSat":[red,green,blue] -100..100,"sharpenAmount":0..150=0,"sharpenRadius":0.5..3=1,"sharpenDetail":0..100=25,"sharpenMasking":0..100=0,"noiseLuminance":0..100=0,"noiseLuminanceDetail":0..100=50,"noiseColor":0..100=0,"noiseColorDetail":0..100=50,"grainAmount":0..100=0,"grainSize":0..100=25,"grainRoughness":0..100=50,"vignetteAmount":-100..100=0,"vignetteMidpoint":0..100=50,"vignetteRoundness":-100..100=0,"vignetteFeather":0..100=50,"vignetteHighlights":0..100=0,"vignetteStyle":"highlightPriority|colorPriority|paintOverlay"} (the RAW Develop Filter's settings; Dehaze, Shadows, Highlights, Whites, Blacks, Texture, Clarity, Sharpening and Noise Reduction are kept but not applied yet, and the result warns)"##;
+    const RAW_DEVELOP: &str = r##"{"temperature":-100..100=0,"tint":-100..100=0,"exposure":-5..5=0,"contrast":-100..100=0,"highlights":-100..100=0,"shadows":-100..100=0,"whites":-100..100=0,"blacks":-100..100=0,"texture":-100..100=0,"clarity":-100..100=0,"dehaze":-100..100=0,"vibrance":-100..100=0,"saturation":-100..100=0,"curveHighlights":-100..100=0,"curveLights":-100..100=0,"curveDarks":-100..100=0,"curveShadows":-100..100=0,"curveSplits":[25,50,75],"pointCurve":[[in,out]],"pointCurveRed":[[in,out]],"pointCurveGreen":[[in,out]],"pointCurveBlue":[[in,out]],"hslHue":[8] -100..100,"hslSat":[8] -100..100,"hslLum":[8] -100..100,"gradeShadows":{"hue":deg,"sat":0..100,"lum":-100..100},"gradeMidtones":{},"gradeHighlights":{},"gradeGlobal":{},"gradeBlending":0..100=50,"gradeBalance":-100..100=0,"shadowTint":-100..100=0,"calibrationHue":[red,green,blue] -100..100,"calibrationSat":[red,green,blue] -100..100,"sharpenAmount":0..150=0,"sharpenRadius":0.5..3=1,"sharpenDetail":0..100=25,"sharpenMasking":0..100=0,"noiseLuminance":0..100=0,"noiseLuminanceDetail":0..100=50,"noiseColor":0..100=0,"noiseColorDetail":0..100=50,"grainAmount":0..100=0,"grainSize":0..100=25,"grainRoughness":0..100=50,"vignetteAmount":-100..100=0,"vignetteMidpoint":0..100=50,"vignetteRoundness":-100..100=0,"vignetteFeather":0..100=50,"vignetteHighlights":0..100=0,"vignetteStyle":"highlightPriority|colorPriority|paintOverlay"} (the RAW Develop Filter's settings; Dehaze, Shadows, Highlights, Whites, Blacks, Texture, Clarity, Sharpening and Noise Reduction are kept but not applied yet, and the result warns)"##;
     v.push(CommandSpec {
         id: "layer.newAdjustmentLayer.rawDevelop",
         label: "RAW Develop…",

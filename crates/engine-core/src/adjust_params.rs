@@ -354,6 +354,13 @@ pub fn from_params(kind: &str, p: &Value, base: Option<&Adjustment>, mode: Color
             }
         }
         "selectiveColor" => crate::adjust_cmds::selective_from_params(p, base.filter(|b| matches!(b, Adjustment::SelectiveColor { .. })))?,
+        "clarityDehaze" => {
+            let (c, d) = match base {
+                Some(Adjustment::ClarityDehaze { clarity, dehaze }) => (*clarity, *dehaze),
+                _ => (0.0, 0.0),
+            };
+            Adjustment::ClarityDehaze { clarity: r.num("clarity", c, -100.0, 100.0)?, dehaze: r.num("dehaze", d, -100.0, 100.0)? }
+        }
         "colorLookup" => crate::adjust_cmds::lookup_from_params(p, base.filter(|b| matches!(b, Adjustment::ColorLookup { .. })))?,
         "rawDevelop" => raw_develop(&cmd, p, base)?,
         other => return Err(bad("adjustment", format!("unknown adjustment kind `{other}`"))),
@@ -493,6 +500,7 @@ pub fn to_params(adj: &Adjustment) -> Value {
         Adjustment::ColorLookup { tetrahedral, dither, .. } => {
             json!({"interpolation": if *tetrahedral { "tetrahedral" } else { "trilinear" }, "dither": dither})
         }
+        Adjustment::ClarityDehaze { clarity, dehaze } => json!({"clarity": clarity, "dehaze": dehaze}),
         Adjustment::Grain { amount, size, roughness, seed } => {
             let mut params = json!({"amount": amount, "size": size, "roughness": roughness});
             if let Some(seed) = seed {
@@ -534,9 +542,9 @@ fn check_raw_develop_params(cmd: &str, p: &Value) -> Result<()> {
 }
 
 /// The ranges inside a RAW Develop object or array param, which the schema states but `Param::accepts` doesn't check:
-/// each grade wheel's `sat` 0..100 and `lum` -100..100, and each calibration value -100..100. Only the parts given are
-/// checked, so a partial wheel edit stays valid.
-fn check_raw_develop_parts(cmd: &str, key: &str, value: &Value) -> Result<()> {
+/// each grade wheel's `sat` 0..100 and `lum` -100..100, and each colour mixer and calibration value -100..100. Only the
+/// parts given are checked, so a partial wheel edit stays valid. `filter.cameraRaw` checks a new call with it too (#27257).
+pub(crate) fn check_raw_develop_parts(cmd: &str, key: &str, value: &Value) -> Result<()> {
     let out_of = |v: &Value, lo: f64, hi: f64| v.as_f64().is_some_and(|n| !(lo..=hi).contains(&n));
     match key {
         "gradeShadows" | "gradeMidtones" | "gradeHighlights" | "gradeGlobal" => {
@@ -546,8 +554,10 @@ fn check_raw_develop_parts(cmd: &str, key: &str, value: &Value) -> Result<()> {
                 }
             }
         }
-        "calibrationHue" | "calibrationSat" if value.as_array().is_some_and(|items| items.iter().any(|v| out_of(v, -100.0, 100.0))) => {
-            return Err(bad(cmd, format!("`{key}` values must be numbers in -100..100")));
+        "hslHue" | "hslSat" | "hslLum" | "calibrationHue" | "calibrationSat" => {
+            if let Some(i) = value.as_array().and_then(|items| items.iter().position(|v| out_of(v, -100.0, 100.0))) {
+                return Err(bad(cmd, format!("`{key}[{i}]` must be a number in -100..100")));
+            }
         }
         _ => {}
     }

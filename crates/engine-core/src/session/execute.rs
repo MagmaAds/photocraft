@@ -182,6 +182,9 @@ impl Session {
         if self.names_existing_layer(spec.id, params) {
             return Ok(());
         }
+        if let Some(r) = crate::type_dynamic_cmds::enabled_for_layer(self, spec.id, params) {
+            return r;
+        }
         // Define Custom Shape on a path the call names (`work` or a saved path): the precondition judges that path,
         // not only the implicit one, as the command itself resolves it (CodeRabbit on #16186).
         if spec.id == "edit.defineCustomShape"
@@ -239,6 +242,12 @@ impl Session {
         if let Some(why) = bitmap_mode_refusal(self, spec.id, params) {
             return Err(why.into());
         }
+        if let Some(why) = deinterlace_mode_refusal(self, spec.id, params) {
+            return Err(why.into());
+        }
+        if let Some(why) = commands::fill_several_layers_refusal(self, spec.id, params) {
+            return Err(why.into());
+        }
         // A named layer is converted whatever else is selected; the menu (no params) is greyed
         // with several layers selected (#17306).
         if spec.id == crate::background_cmds::CMD && params.get("layer").is_some_and(|l| !l.is_null()) {
@@ -264,6 +273,11 @@ impl Session {
         if let Some(r) = crate::type_extra_cmds::japanese_feature_enabled_with(spec.id, self, params) {
             return r;
         }
+        // A type convert command naming its layer is judged on that layer, not on the selection the
+        // menu reads (#27881).
+        if let Some(r) = crate::type_extra_cmds::named_convert_enabled(spec.id, self, params) {
+            return r;
+        }
         // Isolate Layers dropping its set (`{"on": false}`) needs a document only: the Layers panel drops a snapshot it
         // no longer lists also while no layer is active; the menu (no params) still needs an active layer (#10882).
         if spec.id == "select.isolateLayers" && params.get("on").and_then(Value::as_bool) == Some(false) {
@@ -275,6 +289,16 @@ impl Session {
         if spec.id == "layer.pasteShapeAttributes" && params.get("layer").is_some_and(|l| !l.is_null()) {
             let target = commands::explicit_layer(self, params).map_err(|e| e.to_string())?;
             return crate::vector_cmds::shape_attributes_paste_refusal(self, target.as_slice());
+        }
+        // Group Layers naming an existing layer is judged on that layer, as the call runs it (the layer
+        // temporarily active), so an enablement query (no temporary activation) agrees with it: naming
+        // another layer groups it while only the Background is selected (#27147).
+        if spec.id == "layer.groupLayers"
+            && params.get("layer").is_some_and(|l| !l.is_null())
+            && let Ok(Some(target)) = commands::explicit_layer(self, params)
+            && self.active().is_some_and(|d| d.doc.layer(target).is_some())
+        {
+            return crate::layer_multi_cmds::can_group_named_layer(self, target);
         }
         // Copy Shape Attributes naming its layer likewise copies that shape layer whatever is active
         // or selected.
@@ -440,6 +464,7 @@ impl Session {
         ctx.check()?;
         *st.doc_mut() = Arc::new(doc);
         st.set_active_layer(active);
+        crate::select_extra_cmds::isolate_new_layers(st, &before);
         fix_selection(st);
         channel_cmds::fix_view(st);
         // A canvas-size change (crop, Canvas Size, Image Size, rotation) moves the Color Sampler
@@ -580,6 +605,23 @@ fn bitmap_mode_refusal(s: &Session, id: &str, params: &Value) -> Option<&'static
         "image.adjustments.colorBalance" => r#"The command "Color Balance" is not currently available."#,
         _ => "not available in Bitmap mode",
     })
+}
+
+/// CMYK and Indexed Color documents refuse De-Interlace on a layer's pixels, also when Last Filter
+/// would repeat it (#28024). A targeted mask, alpha channel or Quick Mask still takes it.
+fn deinterlace_mode_refusal(s: &Session, id: &str, params: &Value) -> Option<&'static str> {
+    let repeated = crate::filters::repeat_last_filter(s, id, params);
+    let (id, params) = repeated.as_ref().map_or((id, params), |(id, params)| (id.as_str(), params));
+    if id != "filter.video.deInterlace" {
+        return None;
+    }
+    let why = match s.active()?.doc.mode {
+        photocraft_color::ColorMode::Cmyk => "not available in CMYK Color mode",
+        photocraft_color::ColorMode::Indexed => "not available in Indexed Color mode",
+        _ => return None,
+    };
+    let target = channel_cmds::target_of(&channel_cmds::inject_target(s, id, params.clone()));
+    (target == channel_cmds::Target::Pixels).then_some(why)
 }
 
 #[cfg(test)]

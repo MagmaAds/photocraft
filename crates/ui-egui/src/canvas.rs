@@ -86,7 +86,7 @@ pub(super) mod tile_overlay;
 pub mod tool_feedback;
 pub(crate) mod tools;
 mod transform_controls;
-pub(crate) use transform_controls::{CONTROLS_LOCKED, PlacedBoxMemo};
+pub(crate) use transform_controls::{CONTROLS_LOCKED, PlacedBoxMemo, PointBoxMemo};
 pub(crate) mod viewport_pages;
 mod window_drop;
 pub(crate) mod zoom_all_windows;
@@ -259,6 +259,9 @@ mod tab_profile_mismatch_mark_tests;
 
 #[cfg(test)]
 mod tabs_tests;
+
+#[cfg(test)]
+mod document_tab_menu_position_tests;
 
 #[cfg(test)]
 #[path = "screen_mode_floating_documents_tests.rs"]

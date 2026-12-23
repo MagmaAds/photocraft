@@ -152,6 +152,37 @@ fn touched<T: serde::Serialize + Default + Clone>(perturbed: T, apply: impl Fn(&
     obj(&a).into_iter().filter(|(k, v)| k != "style_sheet" && all_b.get(k) == Some(v)).collect()
 }
 
+/// Whether the Character/Paragraph-panel key `key` with `value` sets anything in a style.
+fn usable_panel_key(key: &str, value: &Value) -> bool {
+    match key {
+        // A value that is not a boolean or an integer that fits `u16` would be stored as 1 or truncated.
+        "features" => value
+            .as_object()
+            .is_some_and(|m| !m.is_empty() && m.values().all(|v| v.as_bool().is_some() || v.as_u64().is_some_and(|x| u16::try_from(x).is_ok()))),
+        "variations" => value.as_object().is_some_and(|m| !m.is_empty() && m.values().all(Value::is_number)),
+        _ => {
+            let one = Value::Object(std::iter::once((key.to_string(), value.clone())).collect());
+            let chr = touched(perturbed_char(), |st| {
+                apply_char_props(st, &one);
+            });
+            let para = touched(perturbed_para(), |st| {
+                apply_para_props(st, &one);
+            });
+            !chr.is_empty() || !para.is_empty()
+        }
+    }
+}
+
+/// Refuses unusable `attrs` of the style commands that take them, before a floating selection
+/// drops: the same refusal `parse_attrs` gives when the command runs, so a refused call changes
+/// nothing and adds no History step.
+pub(crate) fn check_params(_: &Session, id: &str, p: &Value) -> Result<()> {
+    if matches!(id, "type.characterStyle.new" | "type.characterStyle.set" | "type.paragraphStyle.new" | "type.paragraphStyle.set") {
+        parse_attrs(id, p.get("attrs").unwrap_or(&Value::Null))?;
+    }
+    Ok(())
+}
+
 /// Splits `attrs` into character and paragraph attribute sets. Keys may be model field names
 /// (`size_pt`, `align`: values as in `type.info`) or the Character/Paragraph panel keys of
 /// `type.setStyle` (`size`, `font`, `align`, …).
@@ -192,6 +223,11 @@ fn parse_attrs(cmd: &str, v: &Value) -> Result<(StyleAttrs, StyleAttrs)> {
     if !friendly.is_empty() {
         let f = Value::Object(friendly.clone());
         check_list(&f).map_err(|m| bad(cmd, m))?;
+        // Every key has to set something on its own, else it would be dropped without a word.
+        let unusable: Vec<&str> = friendly.iter().filter(|(k, x)| !usable_panel_key(k, x)).map(|(k, _)| k.as_str()).collect();
+        if !unusable.is_empty() {
+            return Err(bad(cmd, format!("unknown or unusable style attributes: {}", unusable.join(", "))));
+        }
         let mut fc = touched(perturbed_char(), |st| {
             apply_char_props(st, &f);
         });
@@ -210,8 +246,16 @@ fn parse_attrs(cmd: &str, v: &Value) -> Result<(StyleAttrs, StyleAttrs)> {
         let fp = touched(perturbed_para(), |st| {
             apply_para_props(st, &f);
         });
-        if fc.is_empty() && fp.is_empty() {
-            return Err(bad(cmd, format!("unknown style attributes: {}", friendly.keys().cloned().collect::<Vec<_>>().join(", "))));
+        // `features` and `variations` objects add to what is there, so `touched` cannot see them:
+        // a style stores what they build from nothing, so the object is the style's whole list
+        // (the given features replace the ones it held, unlike `type.setStyle` on text).
+        let mut built = CharStyle::default();
+        apply_char_props(&mut built, &f);
+        let built = ts::char_attrs(&built);
+        for key in ["features", "variations"] {
+            if let Some(value) = built.get(key).filter(|_| f.get(key).is_some()) {
+                fc.insert(key.into(), value.clone());
+            }
         }
         c.extend(fc);
         pa.extend(fp);
@@ -445,24 +489,46 @@ fn styles(s: &Session) -> Result<TextStyles> {
 }
 
 fn char_json(d: &CharacterStyleDef, styles: &TextStyles) -> Value {
-    json!({ "id": d.id, "name": d.name, "attrs": d.attrs, "resolved": styles.resolve_char(None, Some(d.id), FAMILY) })
+    json!({ "id": d.id, "name": d.name, "attrs": d.attrs, "resolved": styles.resolve_char_def(None, Some(d), FAMILY) })
 }
 
 fn para_json(d: &ParagraphStyleDef, styles: &TextStyles) -> Value {
-    json!({ "id": d.id, "name": d.name, "paragraphAttrs": d.para_attrs, "characterAttrs": d.char_attrs, "resolved": { "paragraph": styles.resolve_para(Some(d.id)), "character": styles.resolve_char(Some(d.id), None, FAMILY) } })
+    json!({ "id": d.id, "name": d.name, "paragraphAttrs": d.para_attrs, "characterAttrs": d.char_attrs, "resolved": { "paragraph": styles.resolve_para_def(Some(d)), "character": styles.resolve_char_def(Some(d), None, FAMILY) } })
+}
+
+/// Styles with an id already seen are dropped (id lookups resolve to the first, so the first wins)
+/// and named in `warnings`. `listed` is the id of the entry the list starts with (Basic Paragraph,
+/// or No Character Style), which is always id 0 (`para_style(0)` is Basic Paragraph whatever id
+/// its definition stores): a stored style with that id could never be selected either.
+fn first_by_id<'a, T>(defs: &'a [T], listed: u32, id: impl Fn(&T) -> u32, name: impl Fn(&T) -> &str, warnings: &mut Vec<String>) -> Vec<&'a T> {
+    let mut seen = HashSet::from([listed]);
+    let mut out = Vec::new();
+    for d in defs {
+        if seen.insert(id(d)) {
+            out.push(d);
+        } else {
+            warnings.push(format!("duplicate style id {} (`{}`) ignored: the first style with that id wins", id(d), name(d)));
+        }
+    }
+    out
 }
 
 fn list(s: &Session, p: &Value, paragraph: bool) -> Result<Value> {
     let st = styles(s)?;
     let cur = current(s, p);
+    let mut warnings = Vec::new();
     Ok(if paragraph {
-        let mut v = vec![para_json(&st.basic, &st)];
-        v.extend(st.paragraph.iter().map(|d| para_json(d, &st)));
-        json!({ "styles": v, "current": cur })
+        // Basic Paragraph is addressed by id 0, not by the id its definition happens to store: a
+        // stored style with that id is a different, selectable style.
+        let mut basic = para_json(&st.basic, &st);
+        basic["id"] = json!(0);
+        let mut v = vec![basic];
+        v.extend(first_by_id(&st.paragraph, 0, |d| d.id, |d| &d.name, &mut warnings).into_iter().map(|d| para_json(d, &st)));
+        json!({ "styles": v, "current": cur, "warnings": warnings })
     } else {
         let mut v = vec![json!({ "id": 0, "name": ts::NO_CHARACTER_STYLE, "attrs": {} })];
-        v.extend(st.character.iter().map(|d| char_json(d, &st)));
-        json!({ "styles": v, "current": cur })
+        v.extend(first_by_id(&st.character, 0, |d| d.id, |d| &d.name, &mut warnings).into_iter().map(|d| char_json(d, &st)));
+        json!({ "styles": v, "current": cur, "warnings": warnings })
     })
 }
 
@@ -733,7 +799,7 @@ macro_rules! target_doc {
 }
 macro_rules! attrs_doc {
     () => {
-        r##""attrs":{model fields as in type.info ("size_pt":36,"font_family":"Inter","align":"Center",…) or Character/Paragraph panel keys as in type.setStyle ("size":36,"font":"Inter","color":"#rrggbb","align":"center",…)}"##
+        r##""attrs":{model fields as in type.info ("size_pt":36,"font_family":"Inter","align":"Center",…) or Character/Paragraph panel keys as in type.setStyle ("size":36,"font":"Inter","color":"#rrggbb","align":"center",…; a "features" or "variations" object sets the style's whole list, it does not add to the features the style has)}"##
     };
 }
 
@@ -789,7 +855,7 @@ macro_rules! style_specs {
                 label: concat!("List ", $noun, " Styles"),
                 menu: &[],
                 shortcut: None,
-                params: concat!("{", target_doc!(), r#"} → {"styles":[{"id","name",attributes,"resolved"}],"current":{"character":id|null (mixed),"characterOverride":bool,"paragraph":id|null,"paragraphOverride":bool}}"#),
+                params: concat!("{", target_doc!(), r#"} → {"styles":[{"id","name",attributes,"resolved"}],"current":{"character":id|null (mixed),"characterOverride":bool,"paragraph":id|null,"paragraphOverride":bool},"warnings":[string] (a style whose id repeats an earlier one is left out and named)}"#),
                 enabled: has_doc,
                 journal: false,
                 run: |s, p| list(s, p, $paragraph),
@@ -806,3 +872,7 @@ pub fn specs() -> Vec<CommandSpec> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "../character_style_set_features_tests.rs"]
+mod character_style_set_features_tests;

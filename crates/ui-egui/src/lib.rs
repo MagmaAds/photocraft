@@ -659,6 +659,7 @@ pub struct PhotocraftApp {
     /// The smart object box the Move tool's transform controls last showed, with what it was read at
     /// (`canvas::transform_controls`): reading the source's bounds can decode it, so it is kept per frame.
     pub(crate) placed_box_memo: Option<canvas::PlacedBoxMemo>,
+    pub(crate) point_box_memo: std::cell::Cell<Option<canvas::PointBoxMemo>>,
     /// Move-tool ⇧/⌥ drag state (move_mods).
     pub(crate) move_mods: move_mods::MoveDrag,
     /// Cached document for a modal text Style Options color preview.
@@ -927,6 +928,8 @@ mod burn_airbrush_bar_tests;
 mod burn_bar_angle_pressure_tests;
 #[cfg(test)]
 mod cam_no_pixels_alert_tests;
+#[cfg(test)]
+mod custom_pixel_aspect_name_tests;
 #[cfg(test)]
 mod define_custom_shape_menu_state_tests;
 #[cfg(test)]
@@ -1337,6 +1340,8 @@ mod move_history_names_tests;
 mod move_shift_diagonal_tests;
 
 #[cfg(test)]
+mod layer_content_options_lock_all_tests;
+#[cfg(test)]
 mod layer_reveal_automation_tests;
 #[cfg(test)]
 mod layers_active_thumbnail_frame_tests;
@@ -1358,6 +1363,8 @@ mod layers_rows_tests;
 mod layers_thumbnail_checker_tests;
 #[cfg(test)]
 mod layers_thumbnail_layer_bounds_box_tests;
+#[cfg(test)]
+mod layers_thumbnail_pixel_aspect_tests;
 #[cfg(test)]
 mod layers_thumbnail_sizes_tests;
 #[cfg(test)]
@@ -1722,6 +1729,9 @@ mod shape_stroke_width_alert_title_tests;
 
 #[cfg(test)]
 mod view_menu_no_document_tests;
+
+#[cfg(test)]
+mod view_pixel_aspect_order_tests;
 
 #[cfg(test)]
 mod pattern_stamp_reset_defaults_tests;
